@@ -6,7 +6,7 @@ AAA, and explore their behaviour in the real or complex plane.
 
 [User guide](docs/guide.md) · [Examples](examples) · [MIT license](LICENSE)
 
-<img src="docs/images/complex.png" alt="Baryplot showing editable complex parameters, input and output curves, and domain colouring">
+<img src="docs/images/complex.png" alt="Baryplot showing editable complex parameters, input and output curves, and domain colouring" width="70%">
 
 ## Features
 
@@ -61,8 +61,8 @@ Git revision. No MATLAB or Python runtime is needed.
    on the plot to explore changes directly.
 2. Add shared variables or functions in **Definitions**. Expressions work in
    parameter fields and most numerical settings.
-3. In **AAA fit**, choose a one-argument function, set its interval and press
-   **Run fit**. Preview the result or copy it into editable rows.
+3. In **AAA fit**, choose a one-argument function, set a real interval or complex
+   rectangle, and press **Run fit**. Preview the result or copy it into editable rows.
 4. Use **Input paths** to choose where the function is evaluated. The toolbar
    controls marker visibility, input/output lines, colouring and spectral views.
 

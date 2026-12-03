@@ -22,8 +22,7 @@ impl App {
             self.active_path = index;
             self.sync_control_drafts();
             self.draw_path = false;
-            let plotted =
-                (self.fit.preview && self.fit.result.is_some()).then(|| self.points.clone());
+            let plotted = self.showing_fit().then(|| self.points.clone());
             self.refresh_invalid_inputs();
             if let Some(points) = plotted {
                 self.points = points;

@@ -30,7 +30,7 @@ impl App {
         .boxed()
     }
     pub(super) fn nodes_view(&self) -> Element<'_, Message> {
-        if self.fit.preview && self.fit.result.is_some() {
+        if self.showing_fit() {
             return self.fitted_nodes_view();
         }
         let mut rows = Vec::new();

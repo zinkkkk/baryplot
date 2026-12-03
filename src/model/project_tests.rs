@@ -22,3 +22,29 @@ fn example_projects_round_trip_and_validate() {
         );
     }
 }
+
+#[test]
+fn old_real_graph_setting_loads_as_the_matching_output_view() {
+    for (source, expected) in [
+        (
+            r#"{"real_part_graph":true,"additional_paths":[{}]}"#,
+            OutputProjection::Real,
+        ),
+        (
+            r#"{"output_projection":"Magnitude","additional_paths":[{}]}"#,
+            OutputProjection::Magnitude,
+        ),
+    ] {
+        let mut settings: Settings = serde_json::from_str(source).unwrap();
+        settings.resolve_paths();
+        assert!(settings.legacy_output_projection.is_none());
+        assert_eq!(settings.path_projection(0), expected);
+        assert_eq!(settings.path_projection(1), expected);
+        settings.additional_paths[0].output_projection = Some(OutputProjection::Imaginary);
+        let mut loaded: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        loaded.resolve_paths();
+        assert_eq!(loaded.path_projection(0), expected);
+        assert_eq!(loaded.path_projection(1), OutputProjection::Imaginary);
+    }
+}

@@ -2,6 +2,31 @@
 use super::*;
 
 impl App {
+    pub(super) fn switch_entry_coordinates(&mut self, mode: Mode) {
+        match mode {
+            Mode::Complex => {
+                for entry in &mut self.project.entries {
+                    if entry.imaginary.is_none() {
+                        entry.split_components();
+                        entry.imaginary = Some(entry.real_y.map(|y| model::number(C::new(y, 0.))));
+                    }
+                }
+            }
+            Mode::Real => {
+                let resolved = self.project.resolve_definitions();
+                for (entry, components) in self.project.entries.iter_mut().zip(resolved.components)
+                {
+                    for (y, [_, im]) in entry.real_y.iter_mut().zip(components) {
+                        if let Some(im) = im {
+                            *y = im;
+                        }
+                    }
+                }
+                self.project.split_components();
+            }
+        }
+    }
+
     pub(super) fn clear_entry_selection(&mut self) {
         self.hovered_entry = None;
         self.last_hovered_entry = None;

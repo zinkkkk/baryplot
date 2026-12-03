@@ -41,7 +41,7 @@ pub(super) fn app(mode: Mode) -> App {
         collapsed_paths: Default::default(),
         plot_size: None,
     };
-    app.project.settings.resolve_path_kinds();
+    app.project.settings.resolve_paths();
     app.control_drafts = control_strings(&app.project);
     app.rebuild();
     app

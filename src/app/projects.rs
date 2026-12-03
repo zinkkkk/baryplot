@@ -37,7 +37,7 @@ impl App {
     fn replace_project(&mut self, mut project: Project) {
         self.latest.fetch_add(1, Ordering::Relaxed);
         self.reset_numerical();
-        project.settings.resolve_path_kinds();
+        project.settings.resolve_paths();
         if project.settings.mode == Mode::Complex {
             project.split_components();
         }

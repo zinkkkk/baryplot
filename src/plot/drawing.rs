@@ -80,15 +80,15 @@ pub(super) fn draw_paths(
             let start = data.samples.partition_point(|v| v.path < p.path);
             let end = data.samples.partition_point(|v| v.path <= p.path);
             let samples = &data.samples[start..end];
+            let projection = s.path_projection(p.path);
             if p.kind == InputKind::Point {
                 for sample in samples {
                     if let Some(output) = sample.output {
-                        let z = if s.mode == Mode::Real {
-                            C::new(sample.input.re, output.re)
-                        } else {
-                            output
-                        };
-                        let point = screen(z, b, a);
+                        let point = screen(
+                            projection.position(s.mode, p.kind, sample.input, output),
+                            b,
+                            a,
+                        );
                         if finite(point) && a.contains(point) {
                             frame.fill(
                                 &Path::circle(point, 5.),
@@ -115,11 +115,7 @@ pub(super) fn draw_paths(
                             continue;
                         };
                         let point = screen(
-                            if s.mode == Mode::Real {
-                                C::new(sample.input.re, output.re)
-                            } else {
-                                output
-                            },
+                            projection.position(s.mode, p.kind, sample.input, output),
                             b,
                             a,
                         );

@@ -111,7 +111,7 @@ impl App {
                 concat!(
                     "All handles move independently in 2D. In real mode a handle's x coordinate ",
                     "supplies its scalar parameter; y only arranges the handle. In complex mode ",
-                    "x and y supply the real and imaginary parts. Integer locks snap the selected ",
+                    "x and y supply the real and imaginary parts. Real rows keep their marker heights when you switch to Complex. Integer locks snap the selected ",
                     "components. The optional s = w × v marker is calculated from weight × value and ",
                     "cannot be dragged. Overlapping handles keep their positions. Hover a data card to bring its handles in front; the order remains when you leave, and the rings clear."
                 ),
@@ -143,11 +143,11 @@ impl App {
             ),
             (
                 "Input path",
-                "Keep multiple named path cards with Add path. Collapse or expand each card with its arrow; cards can stay open together. Real mode offers Real interval and Single point; Complex mode also offers Curve. Complex curves retain their geometry while temporarily displaying as real intervals. Each interval/curve has its own sample count and extrapolation. Add point, × and Clear all edit the selected path. Disabled or invalid paths leave others and colouring available. Real mode evaluates x and retains imaginary coordinates for switching back. Fitting never changes your paths.",
+                "Keep multiple named path cards with Add path. Collapse or expand each card with its arrow. Real mode offers Real interval and Single point. Complex mode also offers Curve and keeps its geometry when switching modes. Each interval or curve has its own sample count and extrapolation. Add point, × and Clear all edit the selected path. Fitting preserves your paths. In Complex mode, each path has its own Output view. Choose the complex image or Re, Im and Abs against Re(input). Automatic shows the usual graph for real intervals and the complex image for curves and points.",
             ),
             (
                 "AAA fitting",
-                "Define a one-argument function, choose it in AAA fit, and press Run fit. Local continuum sampling inserts probes between support points and reuses cached evaluations. One run stops at tolerance or its support/degree budget, reports verification errors, and waits for you to run again. Settings and definition edits do not start a fit. Choose AAA or NL-AAA (SK/Whitfield nonlinear L2 refinement). Sign modification applies to AAA only. Optional Lawson steps support damping from 0 (uniform weights) to 1 (standard); cleanup is available without Lawson or fixed degree. Adaptive samples and post-processing do not carry a fixed-grid L2 monotonicity guarantee. Fits preview without replacing manual rows and preserve your viewport and every input path, even after switching modes. Frame fit interval explicitly frames the result. Use as editable nodes copies the result. Cancel stops an active fit immediately; Restart fit replaces it. Computations use faer in disposable worker processes.",
+                "Define a one-argument function, choose it in AAA fit, and press Run fit. Fit a real interval or set the corners of a complex rectangle, such as -1-i and 1+i. Rectangles use adaptive Chebyshev grids across their interior and boundary. Segment is also available in Complex mode. Each run stops at tolerance or its support budget and reports verification errors. Choose AAA or NL-AAA (SK/Whitfield nonlinear L2 refinement). Optional Lawson damping runs from 0 (uniform weights) to 1 (standard). Frame fit domain adjusts the viewport explicitly. Use as editable nodes copies the fit into the table. Cancel stops the worker immediately and Restart fit replaces the active run.",
             ),
             (
                 "Spectrum controls",

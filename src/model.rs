@@ -144,6 +144,59 @@ pub enum InputKind {
     Curve,
     Point,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OutputProjection {
+    #[default]
+    Automatic,
+    ComplexImage,
+    Real,
+    Imaginary,
+    Magnitude,
+}
+impl OutputProjection {
+    pub fn position(self, mode: Mode, kind: InputKind, input: C, output: C) -> C {
+        let projection =
+            if mode == Mode::Real || (self == Self::Automatic && kind == InputKind::Interval) {
+                Self::Real
+            } else {
+                self
+            };
+        match projection {
+            Self::Automatic | Self::ComplexImage => output,
+            Self::Real => C::new(input.re, output.re),
+            Self::Imaginary => C::new(input.re, output.im),
+            Self::Magnitude => C::new(input.re, output.norm()),
+        }
+    }
+}
+impl fmt::Display for OutputProjection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Automatic => "Automatic (real graph for intervals)",
+            Self::ComplexImage => "Complex image (Re, Im)",
+            Self::Real => "Re(output) vs Re(input)",
+            Self::Imaginary => "Im(output) vs Re(input)",
+            Self::Magnitude => "Abs(output) vs Re(input)",
+        })
+    }
+}
+fn deserialize_output_projection<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<OutputProjection>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Projection(OutputProjection),
+        RealPartGraph(bool),
+    }
+    Ok(
+        Option::<Saved>::deserialize(deserializer)?.map(|saved| match saved {
+            Saved::Projection(projection) => projection,
+            Saved::RealPartGraph(true) => OutputProjection::Real,
+            Saved::RealPartGraph(false) => OutputProjection::Automatic,
+        }),
+    )
+}
 impl fmt::Display for InputKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -161,6 +214,11 @@ pub struct InputPath {
     #[serde(rename = "path_enabled")]
     pub enabled: bool,
     pub input_kind: Option<InputKind>,
+    #[serde(
+        rename = "path_output_projection",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub output_projection: Option<OutputProjection>,
     pub samples: String,
     pub interval: [String; 2],
     pub extrapolation: String,
@@ -175,6 +233,7 @@ impl Default for InputPath {
             name: "Path 1".into(),
             enabled: true,
             input_kind: None,
+            output_projection: None,
             samples: "1600".into(),
             interval: ["-3".into(), "3".into()],
             extrapolation: "15".into(),
@@ -224,6 +283,13 @@ pub struct Settings {
     pub weights: bool,
     pub weighted_values: bool,
     pub output: bool,
+    #[serde(
+        rename = "output_projection",
+        alias = "real_part_graph",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_output_projection"
+    )]
+    pub legacy_output_projection: Option<OutputProjection>,
     pub input_path: bool,
     pub coloring: bool,
     pub real_coloring: bool,
@@ -257,6 +323,7 @@ impl Default for Settings {
             weights: true,
             weighted_values: false,
             output: true,
+            legacy_output_projection: None,
             input_path: true,
             coloring: true,
             real_coloring: false,
@@ -273,12 +340,20 @@ impl Default for Settings {
     }
 }
 impl Settings {
-    pub fn resolve_path_kinds(&mut self) {
+    pub fn path_projection(&self, index: usize) -> OutputProjection {
+        self.path(index)
+            .and_then(|path| path.output_projection)
+            .or(self.legacy_output_projection)
+            .unwrap_or_default()
+    }
+    pub fn resolve_paths(&mut self) {
         let mode = self.mode;
+        let legacy_projection = self.legacy_output_projection.take();
         for path in std::iter::once(&mut self.input).chain(&mut self.additional_paths) {
             if path.input_kind.is_none() {
                 path.input_kind = Some(path.kind(mode));
             }
+            path.output_projection = path.output_projection.or(legacy_projection);
         }
     }
     pub fn paths(&self) -> impl Iterator<Item = &InputPath> {

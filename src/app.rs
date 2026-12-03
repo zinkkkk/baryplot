@@ -86,7 +86,7 @@ impl App {
         if project.settings.mode == Mode::Complex {
             project.split_components();
         }
-        project.settings.resolve_path_kinds();
+        project.settings.resolve_paths();
         let panes = pane_grid::State::with_configuration(pane_grid::Configuration::Split {
             axis: pane_grid::Axis::Vertical,
             ratio: 0.36,

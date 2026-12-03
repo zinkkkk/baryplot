@@ -1,5 +1,6 @@
 use super::view::{ACCENT, MUTED, WARNING};
 use super::*;
+use crate::numerics::aaa::{ComplexDomain, Domain};
 use iced::{
     Element, Fill, Widget,
     widget::{button, checkbox, column, container, pick_list, row, space, text, text_input},
@@ -7,8 +8,16 @@ use iced::{
 impl App {
     pub(super) fn fitting_view(&self) -> Element<'_, Message> {
         let s = &self.project.fit;
-        let nonlinear = s.method == crate::numerics::aaa::Method::Nonlinear;
+        let complex = self.project.settings.mode == Mode::Complex;
+        let rectangle = complex && s.complex_domain == ComplexDomain::Rectangle;
         let definitions = self.project.resolve_definitions();
+        let segment_is_real = !complex
+            || !rectangle
+                && s.interval.iter().all(|source| {
+                    crate::expression::evaluate(source, &definitions.variables)
+                        .is_ok_and(|z| z.im == 0.)
+                });
+        let nonlinear = s.method == crate::numerics::aaa::Method::Nonlinear;
         let lawson = crate::expression::evaluate(&s.lawson, &definitions.variables);
         let lawson_enabled = lawson.as_ref().is_ok_and(|n| n.im == 0. && n.re > 0.);
         let cleanup_available = !s.fixed_degree && lawson.is_ok_and(|n| n == C::new(0., 0.));
@@ -23,20 +32,103 @@ impl App {
             .map(|g| g.name.clone())
             .collect();
         let selected = functions.iter().find(|name| **name == s.function).cloned();
-        let mut view=column![
+        let mut view = column![
             text("AAA function fitting").size(18),
-            text("Choose a function and interval, then run once. Samples refine locally between support points; edits wait for the next run.").size(12).color(MUTED),
             column![
                 text("Method").size(11).color(MUTED),
-                pick_list(Some(s.method),[crate::numerics::aaa::Method::Classic,crate::numerics::aaa::Method::Nonlinear],ToString::to_string)
-                    .on_select(|method|Message::Fit(FitAction::Method(method))).width(Fill).text_size(13)
-            ].spacing(5),
+                pick_list(
+                    Some(s.method),
+                    [
+                        crate::numerics::aaa::Method::Classic,
+                        crate::numerics::aaa::Method::Nonlinear
+                    ],
+                    ToString::to_string
+                )
+                .on_select(|method| Message::Fit(FitAction::Method(method)))
+                .width(Fill)
+                .text_size(13)
+            ]
+            .spacing(5),
             text("Function · one argument").size(11).color(MUTED),
-            pick_list(selected,functions,ToString::to_string).on_select(|name|Message::Fit(FitAction::Select(name))).placeholder("Choose a defined function").width(Fill).text_size(13),
-            row![self.fit_setting(FitField::Start,"Interval start",&s.interval[0]),self.fit_setting(FitField::End,"Interval end",&s.interval[1])].spacing(10),
-            self.fit_setting(FitField::Tolerance,"Relative tolerance · f64",&s.tolerance),
-            checkbox(s.fixed_degree).label("Fixed degree (N,N) · run to N + 1 support points").size(14).text_size(12).on_toggle(|v|Message::Fit(FitAction::Fixed(v))),
-        ].spacing(11);
+            pick_list(selected, functions, ToString::to_string)
+                .on_select(|name| Message::Fit(FitAction::Select(name)))
+                .placeholder("Choose a defined function")
+                .width(Fill)
+                .text_size(13),
+        ]
+        .spacing(11);
+        if complex {
+            view = view.push(
+                column![
+                    text("Fit domain").size(11).color(MUTED),
+                    pick_list(
+                        Some(s.complex_domain),
+                        [ComplexDomain::Rectangle, ComplexDomain::Segment],
+                        ToString::to_string
+                    )
+                    .on_select(|domain| Message::Fit(FitAction::Domain(domain)))
+                    .width(Fill)
+                    .text_size(13),
+                ]
+                .spacing(5)
+                .boxed(),
+            );
+        }
+        view = if rectangle {
+            view.push(
+                row![
+                    self.fit_setting(FitField::LowerLeft, "Lower-left corner", &s.rectangle[0]),
+                    self.fit_setting(FitField::UpperRight, "Upper-right corner", &s.rectangle[1]),
+                ]
+                .spacing(10)
+                .boxed(),
+            )
+            .push(
+                text("Samples the interior and boundary on local Chebyshev grids.")
+                    .size(11)
+                    .color(MUTED)
+                    .boxed(),
+            )
+        } else {
+            view.push(
+                row![
+                    self.fit_setting(
+                        FitField::Start,
+                        if complex {
+                            "Segment start"
+                        } else {
+                            "Interval start"
+                        },
+                        &s.interval[0]
+                    ),
+                    self.fit_setting(
+                        FitField::End,
+                        if complex {
+                            "Segment end"
+                        } else {
+                            "Interval end"
+                        },
+                        &s.interval[1]
+                    ),
+                ]
+                .spacing(10)
+                .boxed(),
+            )
+        };
+        view = view
+            .push(self.fit_setting(
+                FitField::Tolerance,
+                "Relative tolerance · f64",
+                &s.tolerance,
+            ))
+            .push(
+                checkbox(s.fixed_degree)
+                    .label("Fixed degree (N,N) · run to N + 1 support points")
+                    .size(14)
+                    .text_size(12)
+                    .on_toggle(|v| Message::Fit(FitAction::Fixed(v)))
+                    .boxed(),
+            );
         if s.fixed_degree {
             view = view.push(self.fit_setting(FitField::Degree, "Degree N · 0–255", &s.degree));
         } else {
@@ -59,13 +151,31 @@ impl App {
                 row![
                     self.fit_setting(FitField::Lawson, "Lawson steps · 0–100", &s.lawson),
                     column![
-                        text("Minimum samples per gap").size(11).color(MUTED),
+                        text(if rectangle {
+                            "Chebyshev probes per axis"
+                        } else {
+                            "Minimum samples per gap"
+                        })
+                        .size(11)
+                        .color(MUTED),
                         pick_list(
-                            Some(s.samples_per_gap),
-                            [3, 5, 9, 15, 30],
+                            Some(if rectangle {
+                                s.probes_per_axis
+                            } else {
+                                s.samples_per_gap
+                            }),
+                            if rectangle {
+                                [3, 4, 5, 6, 7]
+                            } else {
+                                [3, 5, 9, 15, 30]
+                            },
                             ToString::to_string
                         )
-                        .on_select(|n| Message::Fit(FitAction::Density(n)))
+                        .on_select(move |n| Message::Fit(if rectangle {
+                            FitAction::ProbesPerAxis(n)
+                        } else {
+                            FitAction::Density(n)
+                        }))
                         .text_size(13)
                         .width(Fill)
                     ]
@@ -91,7 +201,7 @@ impl App {
                     )
                     .boxed(),
             );
-        if !nonlinear {
+        if !nonlinear && segment_is_real {
             view = view.push(
                 checkbox(s.sign)
                     .label("Sign-function modification")
@@ -163,10 +273,24 @@ impl App {
             view = view.push(text(format!("! {error}")).size(12).color(WARNING).boxed());
         }
         if let Some(fit) = &self.fit.result {
+            let compatible = fit.supports_mode(self.project.settings.mode);
+            let [a, b] = fit.domain.corners().map(model::number);
+            let domain = match fit.domain {
+                Domain::Segment(_) => format!("From {a} to {b}"),
+                Domain::Rectangle(_) => format!("Rectangle {a} to {b}"),
+            };
+            if !compatible {
+                view = view.push(
+                    text("Switch to Complex to preview or use this fit.")
+                        .size(11)
+                        .color(MUTED)
+                        .boxed(),
+                );
+            }
             view=view.push(text(format!("{} · {} · {} nodes · type ≤ ({},{})",fit.method,fit.function,fit.nodes.len(),fit.nodes.len().saturating_sub(1),fit.nodes.len().saturating_sub(1))).size(14).boxed())
-                .push(text(format!("Interval [{}, {}] · max error {:.3e} · relative {:.3e}\nVerification relative L2 {:.3e}\n{} adaptive samples · {} verification samples · {} distinct evaluations · {:.1} ms\n{}",fit.interval[0],fit.interval[1],fit.error,fit.relative_error,fit.relative_l2,fit.grid,fit.validation_samples,fit.evaluations,fit.elapsed_ms,fit.note)).size(11).color(if fit.converged {ACCENT}else{MUTED}).boxed())
-                .push(checkbox(self.fit.preview).label("Show fit preview in the plot").size(14).text_size(12).on_toggle(|v|Message::Fit(FitAction::Preview(v))).boxed())
-                .push(row![button(text("Use as editable nodes").size(12)).on_press(Message::Fit(FitAction::Apply)),button(text("Frame fit interval").size(12)).on_press(Message::Fit(FitAction::Frame)).style(button::secondary)].spacing(8).boxed());
+                .push(text(format!("{domain} · max error {:.3e} · relative {:.3e}\nVerification relative L2 {:.3e}\n{} adaptive samples · {} verification samples · {} distinct evaluations · {:.1} ms\n{}",fit.error,fit.relative_error,fit.relative_l2,fit.grid,fit.validation_samples,fit.evaluations,fit.elapsed_ms,fit.note)).size(11).color(if fit.converged {ACCENT}else{MUTED}).boxed())
+                .push(checkbox(self.showing_fit()).label("Show fit preview in the plot").size(14).text_size(12).on_toggle_maybe(compatible.then_some(|v|Message::Fit(FitAction::Preview(v)))).boxed())
+                .push(row![button(text("Use as editable nodes").size(12)).on_press_maybe(compatible.then_some(Message::Fit(FitAction::Apply))),button(text("Frame fit domain").size(12)).on_press_maybe(compatible.then_some(Message::Fit(FitAction::Frame))).style(button::secondary)].spacing(8).boxed());
         }
         let convergence = if self.fit.busy && !self.fit.history.is_empty() {
             Some(self.fit.history.as_slice())

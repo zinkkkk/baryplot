@@ -397,6 +397,7 @@ fn edit_key_for_path(message: &Message, app: &App, path: usize) -> Option<Option
         | RemovePath
         | PathEnabled(..)
         | PathKind(..)
+        | PathOutputProjection(..)
         | ResetPath
         | AddControl
         | ClearPath

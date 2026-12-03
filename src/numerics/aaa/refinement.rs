@@ -54,7 +54,7 @@ pub(super) fn finish(
         for pole in poles {
             let distance = samples
                 .iter()
-                .map(|s| (pole - C::new(s.x, 0.)).norm())
+                .map(|s| (pole - s.z).norm())
                 .fold(f64::INFINITY, f64::min);
             if let Some(res) = super::super::formula_residue(&m.nodes, pole)
                 && res.norm() / distance < tol * scale
@@ -84,14 +84,9 @@ pub(super) fn finish(
                 };
                 refined.weights
             } else {
-                let Some(w) = weights(
-                    samples,
-                    &nodes,
-                    req.interval[1] - req.interval[0],
-                    req.sign,
-                    scaled,
-                    || cancelled(epoch, latest),
-                )?
+                let Some(w) = weights(samples, &nodes, req.span(), req.sign, scaled, || {
+                    cancelled(epoch, latest)
+                })?
                 else {
                     return Ok(None);
                 };
@@ -112,7 +107,7 @@ pub(super) fn lawson(
     progress: &mut impl FnMut(Progress),
 ) -> Result<Compiled, String> {
     let count = initial.nodes.len();
-    let span = req.interval[1] - req.interval[0];
+    let span = req.span();
     let fscale = samples
         .iter()
         .map(|s| s.value.norm())
@@ -132,7 +127,7 @@ pub(super) fn lawson(
     let mut best_error = error(&best, samples).0;
     let support: Vec<_> = samples
         .iter()
-        .map(|s| initial.nodes.iter().position(|n| n.z.re == s.x))
+        .map(|s| initial.nodes.iter().position(|n| n.z == s.z))
         .collect();
     let mut base = Mat::zeros(samples.len(), 2 * count);
     base.par_col_iter_mut()
@@ -142,9 +137,9 @@ pub(super) fn lawson(
             let target = j / 2;
             for (i, s) in samples.iter().enumerate() {
                 let c = if let Some(k) = support[i] {
-                    if k == target { 1. } else { 0. }
+                    C::new(if k == target { 1. } else { 0. }, 0.)
                 } else {
-                    span / (s.x - initial.nodes[target].z.re)
+                    span / (s.z - initial.nodes[target].z)
                 };
                 col[i] = c * if j % 2 == 0 {
                     C::new(1., 0.)
@@ -211,9 +206,7 @@ pub(super) fn lawson(
             break;
         }
         for (weight, s) in row_weights.iter_mut().zip(samples) {
-            let e = m
-                .evaluate(C::new(s.x, 0.))
-                .map_or(maxerr, |r| (r - s.value).norm());
+            let e = m.evaluate(s.z).map_or(maxerr, |r| (r - s.value).norm());
             *weight = (*weight * ((1. - req.lawson_damping) + req.lawson_damping * (e / maxerr)))
                 .max(1e-300);
         }

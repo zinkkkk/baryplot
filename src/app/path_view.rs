@@ -96,16 +96,40 @@ impl App {
                 .on_press(Message::SelectPath(index)),
             ]
             .spacing(6);
-            if let Some(error) = error {
-                contents =
-                    contents.push(text(format!("! {error}")).size(11).color(WARNING).boxed());
-            }
             if !collapsed {
+                if mode == Mode::Complex {
+                    use model::OutputProjection::{
+                        Automatic, ComplexImage, Imaginary, Magnitude, Real,
+                    };
+                    contents = contents.push(
+                        row![
+                            text("Output view").size(12),
+                            pick_list(
+                                Some(self.project.settings.path_projection(index)),
+                                [Automatic, ComplexImage, Real, Imaginary, Magnitude],
+                                ToString::to_string,
+                            )
+                            .on_select(move |projection| Message::PathOutputProjection(
+                                index, projection
+                            ))
+                            .text_size(12)
+                            .width(Fill),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Center)
+                        .boxed(),
+                    );
+                }
                 contents = contents.push(
                     self.path_controls(index, path)
                         .map(move |message| edit(index, message))
                         .boxed(),
                 );
+            }
+            // Keep the editable controls at the same indices in iced's widget tree.
+            if let Some(error) = error {
+                contents =
+                    contents.push(text(format!("! {error}")).size(11).color(WARNING).boxed());
             }
             paths = paths.push(
                 container(contents)

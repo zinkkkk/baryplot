@@ -36,7 +36,8 @@ fn data(r: &Reference) -> (Vec<Sample>, Vec<Node>) {
         r.z.iter()
             .enumerate()
             .map(|(i, &x)| Sample {
-                x,
+                position: C::new(x, 0.),
+                z: C::new(x, 0.),
                 value: C::new(r.fr[i], r.fi[i]),
             })
             .collect();
@@ -106,9 +107,9 @@ fn real_and_complex_refinements_agree_with_the_authors_octave_reference() {
             // when the newest weight is zero and does not interpolate it.
             let residual = samples
                 .iter()
-                .filter(|s| r.nodes.iter().all(|&z| z != s.x))
+                .filter(|s| r.nodes.iter().all(|&z| C::new(z, 0.) != s.z))
                 .fold(0_f64, |norm, s| {
-                    norm.hypot((m.evaluate(C::new(s.x, 0.)).unwrap() - s.value).norm())
+                    norm.hypot((m.evaluate(s.z).unwrap() - s.value).norm())
                 });
             let norm = residual
                 / samples

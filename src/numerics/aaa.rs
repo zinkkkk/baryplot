@@ -1,4 +1,4 @@
-//! Continuum AAA: refine samples in support-point gaps during one bounded run.
+//! Continuum AAA: refine samples in support-point gaps or rectangular cells.
 //! SVD weights, sign modification, Lawson and cleanup use current aaa.m formulas.
 use super::*;
 use crate::{
@@ -18,7 +18,9 @@ use linear::{normalize, svd_parallelism, vector, weights};
 use refinement::finish;
 #[cfg(test)]
 use refinement::lawson;
-use sampling::{Evaluator, Sample, gap_positions, verification_positions};
+#[cfg(test)]
+use sampling::gap_positions;
+use sampling::{Evaluator, Probes, Sample};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Method {
@@ -34,6 +36,35 @@ impl std::fmt::Display for Method {
         })
     }
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ComplexDomain {
+    #[default]
+    Rectangle,
+    Segment,
+}
+impl std::fmt::Display for ComplexDomain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Rectangle => "Complex rectangle",
+            Self::Segment => "Segment",
+        })
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Domain {
+    Segment([C; 2]),
+    Rectangle([C; 2]),
+}
+impl Domain {
+    pub fn corners(self) -> [C; 2] {
+        match self {
+            Self::Segment(corners) | Self::Rectangle(corners) => corners,
+        }
+    }
+    pub fn is_real_segment(self) -> bool {
+        matches!(self, Self::Segment([a, b]) if a.im == 0. && b.im == 0.)
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -44,6 +75,9 @@ pub struct Settings {
     pub refinement_tolerance: String,
     pub lawson_damping: String,
     pub interval: [String; 2],
+    pub complex_domain: ComplexDomain,
+    pub rectangle: [String; 2],
+    pub probes_per_axis: u32,
     pub tolerance: String,
     pub max_nodes: String,
     pub degree: String,
@@ -63,6 +97,9 @@ impl Default for Settings {
             refinement_tolerance: "1e-4".into(),
             lawson_damping: "1".into(),
             interval: ["-1".into(), "1".into()],
+            complex_domain: ComplexDomain::Rectangle,
+            rectangle: ["-1-i".into(), "1+i".into()],
+            probes_per_axis: 3,
             tolerance: "1e-13".into(),
             max_nodes: "100".into(),
             degree: "5".into(),
@@ -83,7 +120,7 @@ pub struct Request {
     pub refinement_tolerance: f64,
     pub lawson_damping: f64,
     pub variables: Variables,
-    pub interval: [f64; 2],
+    pub domain: Domain,
     pub tolerance: f64,
     pub max_nodes: usize,
     pub fixed_degree: bool,
@@ -91,6 +128,7 @@ pub struct Request {
     pub cleanup: bool,
     pub lawson: usize,
     pub samples_per_gap: usize,
+    pub probes_per_axis: usize,
     pub mode: Mode,
 }
 impl Request {
@@ -121,18 +159,45 @@ impl Request {
                 Ok(n as usize)
             }
         };
-        let interval = [
-            real(&s.interval[0]).map_err(|e| format!("Interval start: {e}"))?,
-            real(&s.interval[1]).map_err(|e| format!("Interval end: {e}"))?,
-        ];
-        if interval[0] >= interval[1]
-            || interval.iter().any(|x| x.abs() >= 1e14)
-            || (interval[1] - interval[0]) <= 1e-10
-        {
-            return Err(
-                "Fit interval must increase with span above 1e-10 and coordinates below 1e14"
-                    .into(),
-            );
+        let endpoint = |source: &str| {
+            if project.settings.mode == Mode::Real {
+                real(source).map(|x| C::new(x, 0.))
+            } else {
+                crate::expression::evaluate(source, &variables)
+            }
+        };
+        let rectangle =
+            project.settings.mode == Mode::Complex && s.complex_domain == ComplexDomain::Rectangle;
+        let domain = if rectangle {
+            let min = endpoint(&s.rectangle[0]).map_err(|e| format!("Lower-left corner: {e}"))?;
+            let max = endpoint(&s.rectangle[1]).map_err(|e| format!("Upper-right corner: {e}"))?;
+            if max.re - min.re <= 1e-10 || max.im - min.im <= 1e-10 {
+                return Err(
+                    "Fit rectangle must increase by more than 1e-10 along both axes".into(),
+                );
+            }
+            if !(3..=7).contains(&s.probes_per_axis) {
+                return Err("Probes per axis must be between 3 and 7".into());
+            }
+            Domain::Rectangle([min, max])
+        } else {
+            let a = endpoint(&s.interval[0]).map_err(|e| format!("Interval start: {e}"))?;
+            let b = endpoint(&s.interval[1]).map_err(|e| format!("Interval end: {e}"))?;
+            if (b - a).norm() <= 1e-10 || project.settings.mode == Mode::Real && a.re >= b.re {
+                return Err(if project.settings.mode == Mode::Real {
+                    "Fit interval must increase with span above 1e-10"
+                } else {
+                    "Fit endpoints must differ by more than 1e-10"
+                }
+                .into());
+            }
+            if !(3..=30).contains(&s.samples_per_gap) {
+                return Err("Samples per gap must be between 3 and 30".into());
+            }
+            Domain::Segment([a, b])
+        };
+        if domain.corners().iter().any(|z| z.norm() >= 1e14) {
+            return Err("Fit endpoints and corners must have magnitude below 1e14".into());
         }
         let tolerance = real(&s.tolerance).map_err(|e| format!("Relative tolerance: {e}"))?;
         if !(0. ..1.).contains(&tolerance) {
@@ -166,9 +231,6 @@ impl Request {
         } else {
             (20, 20, 1e-4)
         };
-        if !(3..=30).contains(&s.samples_per_gap) {
-            return Err("Samples per gap must be between 3 and 30".into());
-        }
         Ok(Self {
             function: s.function.clone(),
             method: s.method,
@@ -177,21 +239,48 @@ impl Request {
             refinement_tolerance,
             lawson_damping,
             variables,
-            interval,
+            domain,
             tolerance,
             max_nodes,
             fixed_degree: s.fixed_degree,
-            sign: s.sign && s.method == Method::Classic,
+            sign: s.sign && s.method == Method::Classic && domain.is_real_segment(),
             cleanup: s.cleanup,
             lawson,
             samples_per_gap: s.samples_per_gap as usize,
+            probes_per_axis: s.probes_per_axis as usize,
             mode: project.settings.mode,
         })
     }
-    fn value(&self, x: f64) -> Result<C, String> {
-        let mut z = self
-            .variables
-            .call_function(&self.function, &[C::new(x, 0.)])?;
+    fn span(&self) -> f64 {
+        let [a, b] = self.domain.corners();
+        (b - a).norm()
+    }
+    fn parameter_interval(&self) -> [f64; 2] {
+        let [a, b] = self.domain.corners();
+        if self.domain.is_real_segment() && a.re < b.re {
+            [a.re, b.re]
+        } else {
+            [0., 1.]
+        }
+    }
+    fn location(&self, position: C) -> C {
+        let Domain::Segment([a, b]) = self.domain else {
+            return position;
+        };
+        let t = position.re;
+        let [lo, hi] = self.parameter_interval();
+        if t == lo {
+            a
+        } else if t == hi {
+            b
+        } else if self.domain.is_real_segment() && a.re < b.re {
+            C::new(t, 0.)
+        } else {
+            a + (b - a) * t
+        }
+    }
+    fn value(&self, x: C) -> Result<C, String> {
+        let mut z = self.variables.call_function(&self.function, &[x])?;
         if self.mode == Mode::Real {
             if z.im.abs() > 1e-12 {
                 return Err("Function returns complex values; select Complex mode".into());
@@ -326,7 +415,7 @@ pub struct Fit {
     pub method: Method,
     #[serde(default)]
     pub relative_l2: f64,
-    pub interval: [f64; 2],
+    pub domain: Domain,
     pub nodes: Vec<Node>,
     pub error: f64,
     pub relative_error: f64,
@@ -339,6 +428,16 @@ pub struct Fit {
     pub note: String,
     pub reference: std::sync::Arc<[[C; 2]]>,
 }
+impl Fit {
+    pub fn supports_mode(&self, mode: Mode) -> bool {
+        mode == Mode::Complex
+            || self
+                .nodes
+                .iter()
+                .all(|node| node.z.im == 0. && node.value.im == 0. && node.weight.im == 0.)
+    }
+}
+
 fn model(nodes: Vec<Node>) -> Result<Compiled, String> {
     Compiled::from_nodes(nodes, Variables::new())
 }
@@ -351,7 +450,7 @@ fn errors(model: &Compiled, samples: &[Sample]) -> Vec<f64> {
         .with_min_len((32_768 / model.nodes.len().max(1)).max(128))
         .map(|s| {
             model
-                .evaluate(C::new(s.x, 0.))
+                .evaluate(s.z)
                 .map_or(f64::INFINITY, |r| (r - s.value).norm())
         })
         .collect()
@@ -377,7 +476,7 @@ fn relative_l2(model: &Compiled, samples: &[Sample]) -> f64 {
     let mut residual = 0_f64;
     let mut data = 0_f64;
     for sample in samples {
-        let Some(value) = model.evaluate(C::new(sample.x, 0.)) else {
+        let Some(value) = model.evaluate(sample.z) else {
             return f64::INFINITY;
         };
         residual = residual.hypot((value / scale - sample.value / scale).norm());
@@ -406,30 +505,38 @@ fn fit_impl(
 ) -> Result<Option<Fit>, String> {
     let start = std::time::Instant::now();
     let mut evaluator = Evaluator::new(req, epoch, latest);
-    let ends = if req.max_nodes == 1 {
-        vec![(req.interval[0] + req.interval[1]) * 0.5]
-    } else {
-        req.interval.to_vec()
-    };
-    let Some(initial) = evaluator.samples(&ends, false, &mut progress)? else {
+    let mut probes = Probes::new(req);
+    let positions = probes.initial(req.max_nodes);
+    let Some(mut initial) = evaluator.samples(&positions, false, &mut progress)? else {
         return Ok(None);
     };
-    if initial.len() != ends.len() {
-        return Err(
-            "Function must be finite at the interval endpoints; move a singular endpoint inward"
-                .into(),
-        );
+    match req.domain {
+        Domain::Rectangle([a, b]) => {
+            let center = C::new(a.re.midpoint(b.re), a.im.midpoint(b.im));
+            let seed = initial
+                .into_iter()
+                .min_by(|a, b| (a.z - center).norm().total_cmp(&(b.z - center).norm()))
+                .ok_or("No finite function samples on this rectangle")?;
+            initial = vec![seed];
+        }
+        Domain::Segment(_) if initial.len() != positions.len() => {
+            return Err(
+                "Function must be finite at the initial fit points; adjust the interval".into(),
+            );
+        }
+        Domain::Segment(_) => {}
     }
     let mut nodes: Vec<_> = initial
         .iter()
         .enumerate()
         .map(|(row, s)| Node {
             row,
-            z: C::new(s.x, 0.),
+            z: s.z,
             value: s.value,
             weight: C::new(1., 0.),
         })
         .collect();
+    let mut support: Vec<_> = initial.iter().map(|s| s.position).collect();
     let mut history = Vec::new();
     let mut scaled = false;
     let mut reason = "Support-node budget reached";
@@ -441,30 +548,19 @@ fn fit_impl(
         let density = req
             .samples_per_gap
             .max(16_usize.saturating_sub(nodes.len()));
-        let positions = gap_positions(&nodes, req.interval, density);
+        let positions = probes.positions(&support, density, false);
         let Some(samples) = evaluator.samples(&positions, false, &mut progress)? else {
             return Ok(None);
         };
         let samples = if req.method == Method::Nonlinear {
             // NL-AAA minimizes a rational L2 objective. Retain previously learned
             // probes so replacing a support gap cannot erase earlier constraints.
-            let mut learned: Vec<_> = evaluator
-                .cache
-                .iter()
-                .filter_map(|(&x, &value)| {
-                    value.map(|value| Sample {
-                        x: f64::from_bits(x),
-                        value,
-                    })
-                })
-                .collect();
-            learned.sort_by(|a, b| a.x.total_cmp(&b.x));
-            learned
+            evaluator.learned_samples()
         } else {
             samples
         };
         if samples.is_empty() {
-            return Err("No finite function samples on this interval".into());
+            return Err("No finite function samples on this fit domain".into());
         }
         progress(Progress::Solving {
             nodes: nodes.len(),
@@ -485,14 +581,9 @@ fn fit_impl(
             };
             (refined.weights, refined.stalled)
         } else {
-            let Some(w) = weights(
-                &samples,
-                &nodes,
-                req.interval[1] - req.interval[0],
-                req.sign,
-                &mut scaled,
-                || cancelled(epoch, latest),
-            )?
+            let Some(w) = weights(&samples, &nodes, req.span(), req.sign, &mut scaled, || {
+                cancelled(epoch, latest)
+            })?
             else {
                 return Ok(None);
             };
@@ -521,7 +612,7 @@ fn fit_impl(
         let mut differences = residuals;
         if !req.fixed_degree && maxerr <= req.tolerance * scale {
             let Some(check) = evaluator.samples(
-                &verification_positions(&nodes, req.interval),
+                &probes.positions(&support, density, true),
                 true,
                 &mut progress,
             )?
@@ -547,12 +638,12 @@ fn fit_impl(
         let relative_greedy = stalled
             && candidates
                 .iter()
-                .any(|s| s.value.norm() > 0. && nodes.iter().all(|n| n.z.re != s.x));
+                .any(|s| s.value.norm() > 0. && nodes.iter().all(|n| n.z != s.z));
         let next = candidates
             .iter()
             .zip(&differences)
             .filter(|(s, _)| {
-                nodes.iter().all(|n| n.z.re != s.x) && (!relative_greedy || s.value.norm() > 0.)
+                nodes.iter().all(|n| n.z != s.z) && (!relative_greedy || s.value.norm() > 0.)
             })
             .max_by(|(sa, a), (sb, b)| {
                 let score = |s: &Sample, e: f64| {
@@ -569,21 +660,28 @@ fn fit_impl(
             reason = "No distinct f64 sample positions remain";
             break (current, candidates);
         };
-        nodes.push(Node {
-            row: nodes.len(),
-            z: C::new(next.x, 0.),
-            value: next.value,
-            weight: C::new(
-                if req.method == Method::Nonlinear {
-                    0.
-                } else {
-                    1.
-                },
-                0.,
-            ),
-        });
-        // Keep support points ordered so only the split gap changes at fixed density.
-        nodes.sort_by(|a, b| a.z.re.total_cmp(&b.z.re));
+        let slot = match req.domain {
+            Domain::Segment(_) => support.partition_point(|z| z.re < next.position.re),
+            Domain::Rectangle(_) => support.len(),
+        };
+        support.insert(slot, next.position);
+        probes.refine(next.position);
+        nodes.insert(
+            slot,
+            Node {
+                row: nodes.len(),
+                z: next.z,
+                value: next.value,
+                weight: C::new(
+                    if req.method == Method::Nonlinear {
+                        0.
+                    } else {
+                        1.
+                    },
+                    0.,
+                ),
+            },
+        );
     };
     if cancelled(epoch, latest) {
         return Ok(None);
@@ -593,11 +691,8 @@ fn fit_impl(
         return Ok(None);
     };
     m = finished;
-    let Some(check) = evaluator.samples(
-        &verification_positions(&m.nodes, req.interval),
-        true,
-        &mut progress,
-    )?
+    let Some(check) =
+        evaluator.samples(&probes.positions(&support, 0, true), true, &mut progress)?
     else {
         return Ok(None);
     };
@@ -626,7 +721,7 @@ fn fit_impl(
         function: req.function.clone(),
         method: req.method,
         relative_l2,
-        interval: req.interval,
+        domain: req.domain,
         nodes: m.nodes,
         error: maxerr,
         relative_error: if scale > 0. { maxerr / scale } else { maxerr },
@@ -636,7 +731,7 @@ fn fit_impl(
         evaluations: evaluator.cache.len(),
         reference: training
             .iter()
-            .map(|s| [C::new(s.x, 0.), s.value])
+            .map(|s| [s.z, s.value])
             .collect::<Vec<_>>()
             .into(),
         history,

@@ -65,7 +65,7 @@ fn mode_switch_preserves_every_path_and_hidden_imaginary_coordinates() {
     // Saving/reopening in real mode must retain the hidden complex curve.
     let saved = serde_json::to_string(&app.project).unwrap();
     let mut loaded: Project = serde_json::from_str(&saved).unwrap();
-    loaded.settings.resolve_path_kinds();
+    loaded.settings.resolve_paths();
     assert_eq!(loaded.settings.input, before.0);
     assert_eq!(app.project.settings.input, before.0);
     assert_eq!(app.project.settings.additional_paths, before.1);
@@ -88,7 +88,7 @@ fn legacy_flat_settings_and_multiple_paths_round_trip() {
     app.busy = true;
     let legacy = serde_json::json!({"mode":"Complex","interval":["-7","8"],"samples":"256","control_points":[[1,2],[3,4]],"curve":"Line"});
     let mut settings: model::Settings = serde_json::from_value(legacy).unwrap();
-    settings.resolve_path_kinds();
+    settings.resolve_paths();
     assert_eq!(settings.input.interval, ["-7", "8"]);
     assert_eq!(settings.input.control_points, [[1., 2.], [3., 4.]]);
     assert_eq!(settings.input.kind(Mode::Complex), InputKind::Curve);

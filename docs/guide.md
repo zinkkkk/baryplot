@@ -31,8 +31,9 @@ The toolbar has master visibility controls for all nodes, values and weights.
 The optional `s` marker shows the derived product `w × f` and cannot be edited.
 
 In **real mode**, dragging a marker changes its numerical value along x. Its y
-position is saved only as a convenient layout position. In **complex mode**, x
-and y are the real and imaginary components. Each parameter moves independently.
+position arranges the marker in real mode. When switching a real row to
+**Complex** for the first time, that y position becomes its imaginary component.
+Complex mode uses x and y as the real and imaginary components. Each parameter moves independently.
 Integer locks round evaluated components and snap dragged markers. Complex mode
 has separate locks for real and imaginary parts.
 
@@ -104,8 +105,8 @@ require real operands and a nonzero divisor.
 | --- | --- |
 | Trigonometric | `sin cos tan asin acos atan sec csc cot` |
 | Hyperbolic | `sinh cosh tanh asinh acosh atanh sech csch coth` |
-| Powers and logarithms | `sqrt cbrt square pow exp exp2 exp10 expm1 ln log log2 log10 log1p` |
-| Complex values | `complex polar cis re im real imag conj abs norm abs2 norm_sqr arg sign signum` |
+| Powers and logarithms | `sqrt cbrt square pow powc exp exp2 exp10 expm1 ln log log2 log10 log1p` |
+| Complex values | `complex polar cis re im real imag conj abs norm abs2 norm_sqr arg sign signum recip asec acsc` |
 | Numeric utilities | `floor ceil round trunc fract sinc lerp` |
 | Real arguments | `min max clamp hypot atan2 mod rem radians degrees` |
 
@@ -115,14 +116,16 @@ complex value, `polar(radius,angle)` uses polar coordinates, and `cis(z)=exp(i*z
 Rounding functions act on each component. `cbrt` gives the real cube root for real
 arguments and the principal cube root otherwise.
 
-Functions with two arguments include `pow`, `complex`, `polar`, `min`, `max`,
+Functions with two arguments include `pow`, `powc`, `complex`, `polar`, `min`, `max`,
 `hypot`, `atan2`, `mod` and `rem`. `clamp(x,min,max)` and `lerp(a,b,t)` take three.
-User-defined functions accept up to sixteen arguments.
+User-defined functions accept up to sixteen arguments. `z^w`, `pow(z,w)` and
+`powc(z,w)` accept a complex exponent. Noninteger powers use the principal branch.
 
 Complex parameter boxes edit Re and Im separately; each box expects a real
 result. For a complex definition `c`, use `re(c)` or `im(c)` in those boxes.
-Switching to real mode ignores saved imaginary components and preserves them for
-switching back. If the projection creates duplicate nodes, move them apart.
+Switching to Real keeps the markers at their displayed heights and excludes the
+imaginary components from the calculation. Moving a marker vertically updates
+its height for the next switch to Complex. If the projection creates duplicate nodes, move them apart.
 
 Try [the definitions example](../examples/definitions.json).
 
@@ -189,7 +192,7 @@ Taylor-series body that can be fitted with AAA or NL-AAA.
 1. Create a **Function** or **Numeric function** in Definitions with one argument,
    for example `target(x) = exp(x)`.
 2. Open **AAA fit** and select the function and method.
-3. Set the interval and tolerance, then press **Run fit**.
+3. Set the fit domain and tolerance, then press **Run fit**.
 4. Inspect the error summary and convergence table. **Show fit preview** switches
    between the result and manual data. **Use as editable nodes** copies the fit
    into the table for direct editing.
@@ -199,30 +202,33 @@ replaces it. Changing settings or definitions retains the last completed result
 and waits for another click. Opening a saved project does not start a fit.
 
 Fitting preserves the viewport and all input paths, including across mode
-changes. **Frame fit interval** explicitly frames a completed result. Importing a
+changes. **Frame fit domain** explicitly frames a completed result. Importing a
 fit reports a conflict if doing so would remove row names used by definitions.
 
 | Setting | Behaviour |
 | --- | --- |
 | Method | Classic AAA or NL-AAA with SK/Whitfield weight refinement |
-| Interval | A real parameter interval; the target may return complex values in Complex mode |
+| Fit domain | In Real mode, enter interval endpoints. In Complex mode, enter the lower-left and upper-right corners of a rectangle, such as `-1-i` and `1+i`. Select **Segment** to fit along a line between two complex endpoints. |
 | Relative tolerance | Max-error stopping tolerance, evaluated in f64; default `1e-13` |
 | Max support nodes | Adaptive support budget, up to 256 |
 | Fixed degree | Run to `N+1` support points without early tolerance stopping; cancellations can reduce algebraic degree |
 | Minimum samples per gap | Local probe density: 3, 5, 9, 15 or 30 |
+| Chebyshev probes per axis | 3–7 points along each axis of a rectangle's sampling cells |
 | Lawson steps | Optional refinement, 0–100 iterations |
 | Lawson damping | 0–1; 1 is standard reweighting, smaller values temper updates, 0 keeps uniform row weights |
-| Sign modification | A classic-AAA option for sign-like functions; hidden for NL-AAA |
+| Sign modification | A classic-AAA option for sign-like functions on real intervals |
 | Cleanup | Remove negligible-residue doublets; available without fixed degree or Lawson |
 
 Selecting fixed degree initially sets 20 Lawson steps for classic AAA; adjust
 that count as desired. NL-AAA retains the chosen Lawson count. Lawson can change
 the values at support nodes; the best observed sampled max-error result is kept.
 
-The sampler starts with endpoints and inserts local probes between supports. It
-uses more probes early and reuses cached function evaluations. Verification adds
-denser and off-grid probes. A failed verification reports the measured error
-without automatically restarting the fit or increasing budgets.
+Interval and segment sampling starts at the endpoints and inserts probes between
+supports. Complex segments use second-kind Chebyshev spacing within each gap.
+On a complex rectangle, a tensor product of second-kind Chebyshev nodes samples
+the interior and boundary. Each new support splits its local cell and the sampler
+reuses cached evaluations in unchanged cells. Both samplers verify with denser
+and off-grid probes. A run that reaches its budget reports the measured error.
 
 **NL-AAA** refines weights with Sanathanan–Koerner and Whitfield iterations.
 Defaults are 20 iterations of each, with convergence tolerance `1e-4`; each budget
@@ -266,6 +272,16 @@ endpoint tangent extensions outside the base interval.
 Input handles take priority while the Input paths tab is selected, including
 when previewing a fit. Middle-drag still pans in draw mode. Path changes update
 the input/output curves without recomputing domain colouring.
+
+In Complex mode, each card under **Input paths** has its own **Output view**.
+**Automatic** graphs the real output against the real input for real intervals
+and shows the complex image for curves and points. **Complex image** draws
+`(Re(r(z)), Im(r(z)))`. The **Re**, **Im** and **Abs** views plot the chosen output
+component or magnitude against `Re(z)`.
+
+For the conventional sine graph, use a **Real interval** and select **Automatic**
+or **Re**. The inputs are `z = x + 0i`, so `Re(sin(z)) = sin(x)`. For a view of
+complex sine over a region, use function colouring.
 
 ## Plot appearance
 

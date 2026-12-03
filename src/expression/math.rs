@@ -3,25 +3,26 @@ use num_complex::Complex64 as C;
 pub const FUNCTION_HELP: &str = concat!(
     "Trig: sin cos tan asin acos atan sec csc cot\n",
     "Hyperbolic: sinh cosh tanh asinh acosh atanh sech csch coth\n",
-    "Powers/logs: sqrt cbrt square pow exp exp2 exp10 expm1 ln log log2 log10 log1p\n",
-    "Complex: complex polar cis re im real imag conj abs norm abs2 norm_sqr arg sign signum\n",
+    "Powers/logs: sqrt cbrt square pow powc exp exp2 exp10 expm1 ln log log2 log10 log1p\n",
+    "Complex: complex polar cis re im real imag conj abs norm abs2 norm_sqr arg sign signum recip asec acsc\n",
     "Numeric: floor ceil round trunc fract sinc lerp\n",
     "Real arguments: min max clamp hypot atan2 mod rem radians degrees\n",
-    "Two arguments: complex(re,im), polar(r,angle), pow(a,b), min(a,b), max(a,b), ",
+    "Two arguments: complex(re,im), polar(r,angle), pow(a,b), powc(a,b), min(a,b), max(a,b), ",
     "hypot(x,y), atan2(y,x), mod(a,b), rem(a,b)\n",
     "Three arguments: clamp(x,min,max), lerp(a,b,t). Angles use radians; log = ln.\n",
     "Remainder: a % b = rem(a,b), keeping the dividend sign. mod(a,b) is nonnegative. Real arguments only."
 );
 pub fn arity(name: &str) -> Option<usize> {
     Some(match name {
-        "complex" | "polar" | "pow" | "min" | "max" | "hypot" | "atan2" | "mod" | "rem" => 2,
+        "complex" | "polar" | "pow" | "powc" | "min" | "max" | "hypot" | "atan2" | "mod"
+        | "rem" => 2,
         "clamp" | "lerp" => 3,
         "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sec" | "csc" | "cot" | "sinh"
         | "cosh" | "tanh" | "asinh" | "acosh" | "atanh" | "sech" | "csch" | "coth" | "exp"
         | "exp2" | "exp10" | "expm1" | "ln" | "log" | "log2" | "log10" | "log1p" | "sqrt"
         | "cbrt" | "square" | "conj" | "abs" | "norm" | "abs2" | "norm_sqr" | "arg" | "re"
         | "real" | "im" | "imag" | "sign" | "signum" | "floor" | "ceil" | "round" | "trunc"
-        | "fract" | "sinc" | "cis" | "radians" | "degrees" => 1,
+        | "fract" | "sinc" | "cis" | "radians" | "degrees" | "recip" | "asec" | "acsc" => 1,
         _ => return None,
     })
 }
@@ -123,7 +124,10 @@ pub fn call(name: &str, args: &[C]) -> Result<C, String> {
         "cis" => (C::i() * a).exp(),
         "radians" => r(real(name, a)?.to_radians()),
         "degrees" => r(real(name, a)?.to_degrees()),
-        "pow" => power(a, args[1]),
+        "recip" => one / a,
+        "asec" => (one / a).acos(),
+        "acsc" => (one / a).asin(),
+        "pow" | "powc" => power(a, args[1]),
         "complex" => C::new(real(name, a)?, real(name, args[1])?),
         "polar" => C::from_polar(real(name, a)?, real(name, args[1])?),
         "min" => r(real(name, a)?.min(real(name, args[1])?)),

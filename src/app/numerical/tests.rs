@@ -185,8 +185,13 @@ fn a_cancelled_fit_releases_the_worker_and_only_the_latest_request_runs() {
     assert!(!app.fit.busy);
     assert!(app.fit.running_generation.is_none());
     assert_eq!(
-        app.fit.result.as_ref().expect("completed fit").interval,
-        [-1., 4.]
+        app.fit
+            .result
+            .as_ref()
+            .expect("completed fit")
+            .domain
+            .corners(),
+        [C::new(-1., 0.), C::new(4., 0.)]
     );
 }
 #[test]
@@ -496,4 +501,58 @@ fn fitting_and_refitting_after_mode_changes_preserve_the_viewport() {
     assert_ne!(app.project.settings.bounds, bounds);
     assert_eq!(app.project.settings.input, paths.0);
     assert_eq!(app.project.settings.additional_paths, paths.1);
+}
+
+#[test]
+fn real_fit_keeps_its_sine_graph_in_complex_mode_and_can_change_output_view() {
+    let mut app = super::super::tests::app(Mode::Real);
+    app.busy = true;
+    app.project.globals = "a=2
+target(x)=sin(x)"
+        .into();
+    app.project.fit.function = "target".into();
+    let request = aaa::Request::new(&app.project).unwrap();
+    let fit = aaa::fit(&request, 0, &AtomicU64::new(0), |_| {})
+        .unwrap()
+        .unwrap();
+    let result = Arc::new(fit);
+    app.fit.result = Some(result.clone());
+    app.fit.preview = true;
+    let _ = app.update(Message::Mode(Mode::Complex));
+    assert!(app.showing_fit());
+    assert!(Arc::ptr_eq(app.fit.result.as_ref().unwrap(), &result));
+    let path = &app.plan.as_ref().unwrap().paths[0];
+    assert_eq!(path.kind, model::InputKind::Interval);
+    let z = C::new(0.6, 0.);
+    let value = app.compiled.as_ref().unwrap().evaluate(z).unwrap();
+    use model::OutputProjection::{Automatic, ComplexImage, Imaginary, Magnitude, Real};
+    let _ = app.update(Message::AddPath(model::InputKind::Interval));
+    let data = app.data.as_ref().unwrap().samples.clone();
+    let revision = app.visual_revision;
+    for (projection, expected) in [
+        (Automatic, C::new(0.6, 0.6_f64.sin())),
+        (ComplexImage, C::new(0.6_f64.sin(), 0.)),
+        (Real, C::new(0.6, 0.6_f64.sin())),
+        (Imaginary, C::new(0.6, 0.)),
+        (Magnitude, C::new(0.6, 0.6_f64.sin())),
+    ] {
+        let _ = app.update(Message::PathOutputProjection(1, projection));
+        assert!(Arc::ptr_eq(&app.data.as_ref().unwrap().samples, &data));
+        let settings = &app.project.settings;
+        assert_eq!(settings.path_projection(0), Automatic);
+        assert_eq!(
+            app.displayed_project().settings.path_projection(1),
+            projection
+        );
+        let point = settings.path_projection(1).position(
+            settings.mode,
+            model::InputKind::Interval,
+            z,
+            value,
+        );
+        assert!((point - expected).norm() < 1e-10, "{projection}");
+    }
+    assert!(app.visual_revision > revision);
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.project.settings.path_projection(1), Imaginary);
 }

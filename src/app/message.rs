@@ -95,6 +95,7 @@ pub enum Message {
     PathName(String),
     PathEnabled(bool),
     PathKind(model::InputKind),
+    PathOutputProjection(usize, model::OutputProjection),
     ControlWeight(usize, String),
     ControlAxis(usize, usize, String),
     ResetPath,

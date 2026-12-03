@@ -49,7 +49,7 @@ impl Problem<'_> {
         let mut error = 0_f64;
         for &index in &self.remaining {
             let sample = self.samples[index];
-            let value = m.evaluate(C::new(sample.x, 0.))?;
+            let value = m.evaluate(sample.z)?;
             error = error.hypot((value / self.scale - sample.value / self.scale).norm());
         }
         error.is_finite().then_some(Candidate { weights, error })
@@ -305,15 +305,16 @@ fn polynomial_weights(nodes: &[Node]) -> Vec<C> {
         .enumerate()
         .map(|(j, n)| {
             let mut log = 0.;
-            let mut sign = 1.;
+            let mut phase = C::new(1., 0.);
             for (k, other) in nodes.iter().enumerate() {
                 if j != k {
-                    let d = n.z.re - other.z.re;
-                    log -= d.abs().ln();
-                    sign *= d.signum();
+                    let d = n.z - other.z;
+                    let magnitude = d.norm();
+                    log -= magnitude.ln();
+                    phase *= d.conj() / magnitude;
                 }
             }
-            (log, sign)
+            (log, phase)
         })
         .collect();
     let max = logs
@@ -321,7 +322,7 @@ fn polynomial_weights(nodes: &[Node]) -> Vec<C> {
         .map(|(l, _)| *l)
         .fold(f64::NEG_INFINITY, f64::max);
     logs.iter()
-        .map(|(l, sign)| C::new(sign * (l - max).exp(), 0.))
+        .map(|(l, phase)| phase * (l - max).exp())
         .collect()
 }
 pub(super) fn refine(
@@ -347,7 +348,7 @@ pub(super) fn refine(
     let remaining: Vec<_> = samples
         .iter()
         .enumerate()
-        .filter(|(_, s)| nodes.iter().all(|n| n.z.re != s.x))
+        .filter(|(_, s)| nodes.iter().all(|n| n.z != s.z))
         .map(|(i, _)| i)
         .collect();
     let scale = samples
@@ -356,10 +357,7 @@ pub(super) fn refine(
         .fold(0_f64, f64::max)
         .max(f64::MIN_POSITIVE);
     let cauchy = Mat::from_fn(remaining.len(), nodes.len(), |i, j| {
-        C::new(
-            (req.interval[1] - req.interval[0]) / (samples[remaining[i]].x - nodes[j].z.re),
-            0.,
-        )
+        req.span() / (samples[remaining[i]].z - nodes[j].z)
     });
     let loewner = Mat::from_fn(remaining.len(), nodes.len(), |i, j| {
         cauchy[(i, j)] * (nodes[j].value / scale - samples[remaining[i]].value / scale)

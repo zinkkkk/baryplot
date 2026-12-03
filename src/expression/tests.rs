@@ -6,6 +6,13 @@ fn arithmetic_and_complex() {
         ("2^3^2", C::new(512., 0.)),
         ("sin(pi/2)+3i", C::new(1., 3.)),
         ("sqrt(-1)", C::i()),
+        ("i^i", C::new((-std::f64::consts::FRAC_PI_2).exp(), 0.)),
+        (
+            "powc(i,i)",
+            C::new((-std::f64::consts::FRAC_PI_2).exp(), 0.),
+        ),
+        ("asec(2)", C::new(std::f64::consts::FRAC_PI_3, 0.)),
+        ("acsc(2)", C::new(std::f64::consts::FRAC_PI_6, 0.)),
         ("(1+i)*(1-i)", C::new(2., 0.)),
         ("1e-3", C::new(0.001, 0.)),
     ] {

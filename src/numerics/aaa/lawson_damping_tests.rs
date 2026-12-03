@@ -34,7 +34,8 @@ fn undamped_damped_and_uniform_lawson_agree_with_independent_octave_svd() {
                 r.z.iter()
                     .enumerate()
                     .map(|(i, &x)| Sample {
-                        x,
+                        position: C::new(x, 0.),
+                        z: C::new(x, 0.),
                         value: C::new(r.fr[i], r.fi[i]),
                     })
                     .collect();

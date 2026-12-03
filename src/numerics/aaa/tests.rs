@@ -18,7 +18,7 @@ fn automatic_function_fit_resolves_exp_and_a_rational_on_independent_points() {
         let model = model(fit.nodes).expect("fitted model");
         for i in 0..997 {
             let x = -1. + 2. * (i as f64 + 0.271) / 997.;
-            let expected = req.value(x).expect("function");
+            let expected = req.value(C::new(x, 0.)).expect("function");
             assert!(
                 (model.evaluate(C::new(x, 0.)).expect("finite") - expected).norm() < 1e-11,
                 "{body} at {x}"
@@ -29,14 +29,8 @@ fn automatic_function_fit_resolves_exp_and_a_rational_on_independent_points() {
 #[test]
 fn local_sampling_reuses_unchanged_gaps_and_cached_function_values() {
     let req = request("exp(x)");
-    let node = |x| Node {
-        row: 0,
-        z: C::new(x, 0.),
-        value: C::new(0., 0.),
-        weight: C::new(1., 0.),
-    };
-    let before = gap_positions(&[node(-1.), node(0.), node(1.)], [-1., 1.], 3);
-    let after = gap_positions(&[node(-1.), node(-0.5), node(0.), node(1.)], [-1., 1.], 3);
+    let before = gap_positions(&[-1., 0., 1.], [-1., 1.], 3, false);
+    let after = gap_positions(&[-1., -0.5, 0., 1.], [-1., 1.], 3, false);
     assert_eq!(before.len(), 9);
     assert_eq!(after.len(), 13);
     assert!(
@@ -52,6 +46,8 @@ fn local_sampling_reuses_unchanged_gaps_and_cached_function_values() {
         .collect();
     assert_eq!(new.len(), 4);
     assert!(new.iter().all(|&x| x > -1. && x < 0.));
+    let before: Vec<_> = before.into_iter().map(|x| C::new(x, 0.)).collect();
+    let after: Vec<_> = after.into_iter().map(|x| C::new(x, 0.)).collect();
     let latest = AtomicU64::new(0);
     let mut evaluator = Evaluator::new(&req, 0, &latest);
     on_pool(|| {
@@ -186,7 +182,9 @@ fn right_only_svd_preserves_singular_values_and_the_full_nullspace() {
 fn sampling_cancels_mid_grid_and_a_new_fit_can_complete() {
     let req = request("exp(x)");
     let latest = AtomicU64::new(0);
-    let positions: Vec<_> = (0..16385).map(|i| -1. + 2. * i as f64 / 16384.).collect();
+    let positions: Vec<_> = (0..16385)
+        .map(|i| C::new(-1. + 2. * i as f64 / 16384., 0.))
+        .collect();
     let mut evaluator = Evaluator::new(&req, 0, &latest);
     let mut completed = 0;
     let result = on_pool(|| {
@@ -271,6 +269,93 @@ fn benchmark_aaa() {
             // A cusp can exhaust the finite sample/support budget; this is a
             // timing workload, with accuracy checked by the independent-point tests.
             assert!(result.relative_error.is_finite());
+        }
+    }
+}
+
+#[test]
+fn both_methods_fit_nonreal_segments_with_second_kind_probes() {
+    let probes = gap_positions(&[], [0., 1.], 3, true);
+    let expected = 0.5 * (1. - 0.5_f64.sqrt());
+    assert_eq!(probes.len(), 5);
+    assert!((probes[1] - expected).abs() < 1e-15);
+    assert!((probes[3] - (1. - expected)).abs() < 1e-15);
+
+    for (method, lawson) in [
+        (Method::Classic, "0"),
+        (Method::Classic, "3"),
+        (Method::Nonlinear, "0"),
+    ] {
+        let mut project = crate::model::reference_project(Mode::Complex);
+        project.globals = "target(z)=exp(z)/(z-2)".into();
+        project.fit.function = "target".into();
+        project.fit.method = method;
+        project.fit.complex_domain = ComplexDomain::Segment;
+        // Same real coordinate at every support. Dropping Im anywhere in the
+        // matrix or mistaking these for duplicate supports breaks the fit.
+        project.fit.interval = ["0.25-i".into(), "0.25+i".into()];
+        project.fit.tolerance = "1e-10".into();
+        project.fit.lawson = lawson.into();
+        project.fit.max_nodes = "20".into();
+        let req = Request::new(&project).unwrap();
+        let result = fit(&req, 0, &AtomicU64::new(0), |_| {}).unwrap().unwrap();
+        assert!(
+            result.converged,
+            "{method} with {lawson} Lawson steps: {}",
+            result.note
+        );
+        assert!(result.nodes.len() > 2);
+        assert!(result.nodes.iter().all(|node| node.z.re == 0.25));
+        let approx = model(result.nodes).unwrap();
+        for index in 0..93 {
+            let z = C::new(0.25, -0.99 + 1.98 * index as f64 / 92.);
+            let error = (approx.evaluate(z).unwrap() - req.value(z).unwrap()).norm();
+            assert!(error < 1e-9, "{method} at {z}: error {error}");
+        }
+    }
+}
+
+#[test]
+fn rectangle_fit_checks_independent_interior_points() {
+    for method in [Method::Classic, Method::Nonlinear] {
+        let mut project = crate::model::reference_project(Mode::Complex);
+        project.globals = "target(z)=sin(z)/(z-3)".into();
+        project.fit.function = "target".into();
+        project.fit.method = method;
+        project.fit.rectangle = ["-1.5-0.75i".into(), "1.25+i".into()];
+        project.fit.tolerance = "1e-10".into();
+        project.fit.max_nodes = "25".into();
+        let req = Request::new(&project).unwrap();
+        let result = fit(&req, 0, &AtomicU64::new(0), |_| {}).unwrap().unwrap();
+        assert!(
+            result.converged,
+            "{method}: {:.3e} · {}",
+            result.relative_error, result.note
+        );
+        assert!(result.history[0].grid <= 16);
+        assert!(result.nodes.iter().any(|n| n.z.im != result.nodes[0].z.im));
+        assert!(result.validation_samples > result.grid || method == Method::Nonlinear);
+        for x in [-1.5, 1.25] {
+            for y in [-0.75, 1.] {
+                assert!(result.reference.iter().any(|[z, _]| *z == C::new(x, y)));
+            }
+        }
+        assert!(
+            result
+                .reference
+                .iter()
+                .any(|[z, _]| { (-1.5..1.25).contains(&z.re) && (-0.75..1.).contains(&z.im) })
+        );
+        let approx = model(result.nodes).unwrap();
+        for i in 0..19 {
+            for j in 0..17 {
+                let z = C::new(
+                    -1.5 + 2.75 * (i as f64 + 0.37) / 19.,
+                    -0.75 + 1.75 * (j as f64 + 0.63) / 17.,
+                );
+                let error = (approx.evaluate(z).unwrap() - req.value(z).unwrap()).norm();
+                assert!(error < 1e-9, "{method} at {z}: error {error}");
+            }
         }
     }
 }

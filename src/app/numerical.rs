@@ -5,6 +5,8 @@ use crate::numerics::{self, AnalysisOptions, Spectrum, aaa, worker};
 pub enum FitField {
     Start,
     End,
+    LowerLeft,
+    UpperRight,
     Tolerance,
     MaxNodes,
     Degree,
@@ -18,11 +20,13 @@ pub enum FitField {
 pub enum FitAction {
     Select(String),
     Method(aaa::Method),
+    Domain(aaa::ComplexDomain),
     Text(FitField, String),
     Fixed(bool),
     Sign(bool),
     Cleanup(bool),
     Density(u32),
+    ProbesPerAxis(u32),
     Preview(bool),
     Apply,
     Frame,
@@ -70,7 +74,7 @@ impl App {
         self.fit
             .display_project
             .as_ref()
-            .filter(|_| self.fit.preview)
+            .filter(|_| self.showing_fit())
             .unwrap_or(&self.project)
     }
     fn stop_fit_process(&mut self) {
@@ -140,8 +144,16 @@ impl App {
         self.fit.preview = false;
         self.invalidate_fit();
     }
+    pub(super) fn showing_fit(&self) -> bool {
+        self.fit.preview
+            && self
+                .fit
+                .result
+                .as_ref()
+                .is_some_and(|fit| fit.supports_mode(self.project.settings.mode))
+    }
     pub(super) fn preview_model(&mut self) -> Result<Compiled, String> {
-        if self.fit.preview
+        if self.showing_fit()
             && let Some(fit) = &self.fit.result
         {
             let variables = self.project.resolve_definitions().variables;
@@ -378,11 +390,14 @@ impl App {
         match action {
             FitAction::Select(name) => self.project.fit.function = name,
             FitAction::Method(method) => self.project.fit.method = method,
+            FitAction::Domain(domain) => self.project.fit.complex_domain = domain,
             FitAction::Text(field, value) => {
                 let s = &mut self.project.fit;
                 match field {
                     FitField::Start => s.interval[0] = value,
                     FitField::End => s.interval[1] = value,
+                    FitField::LowerLeft => s.rectangle[0] = value,
+                    FitField::UpperRight => s.rectangle[1] = value,
                     FitField::Tolerance => s.tolerance = value,
                     FitField::MaxNodes => s.max_nodes = value,
                     FitField::Degree => s.degree = value,
@@ -402,6 +417,7 @@ impl App {
             FitAction::Sign(v) => self.project.fit.sign = v,
             FitAction::Cleanup(v) => self.project.fit.cleanup = v,
             FitAction::Density(v) => self.project.fit.samples_per_gap = v,
+            FitAction::ProbesPerAxis(v) => self.project.fit.probes_per_axis = v,
             FitAction::Preview(v) => {
                 self.fit.preview = v;
                 changed = true;
@@ -419,7 +435,9 @@ impl App {
             }
             FitAction::Apply => {
                 settings_changed = false;
-                if let Some(fit) = &self.fit.result {
+                if let Some(fit) = &self.fit.result
+                    && fit.supports_mode(self.project.settings.mode)
+                {
                     let mut candidate = self.project.clone();
                     candidate.entries = fit_entries(&fit.nodes);
                     candidate.entry_order.clear();
@@ -447,25 +465,34 @@ impl App {
     }
     pub(super) fn frame_fit(&mut self) {
         let Some(fit) = &self.fit.result else { return };
-        let [a, b] = fit.interval;
-        let model = Compiled::from_nodes(fit.nodes.clone(), crate::expression::Variables::new())
-            .expect("validated fit");
-        let (mut xmin, mut xmax, mut ymin, mut ymax) = (a, b, -0.25_f64, 0.25_f64);
-        for i in 0..257 {
-            let x = a + (b - a) * i as f64 / 256.;
-            if let Some(y) = model.evaluate(C::new(x, 0.)) {
-                if self.project.settings.mode == Mode::Real {
-                    ymin = ymin.min(y.re);
-                    ymax = ymax.max(y.re);
-                } else {
-                    xmin = xmin.min(y.re);
-                    xmax = xmax.max(y.re);
-                    ymin = ymin.min(y.im);
-                    ymax = ymax.max(y.im);
+        let [a, b] = fit.domain.corners();
+        let settings = &self.project.settings;
+        let (mut xmin, mut xmax) = (a.re.min(b.re), a.re.max(b.re));
+        let (mut ymin, mut ymax) = (a.im.min(b.im), a.im.max(b.im));
+        if let aaa::Domain::Segment(_) = fit.domain {
+            ymin = ymin.min(-0.25);
+            ymax = ymax.max(0.25);
+            let model =
+                Compiled::from_nodes(fit.nodes.clone(), crate::expression::Variables::new())
+                    .expect("validated fit");
+            let kind = if fit.domain.is_real_segment() {
+                model::InputKind::Interval
+            } else {
+                model::InputKind::Curve
+            };
+            let projection = settings.path_projection(self.active_path);
+            for i in 0..257 {
+                let z = a + (b - a) * (i as f64 / 256.);
+                if let Some(output) = model.evaluate(z) {
+                    let point = projection.position(settings.mode, kind, z, output);
+                    xmin = xmin.min(point.re);
+                    xmax = xmax.max(point.re);
+                    ymin = ymin.min(point.im);
+                    ymax = ymax.max(point.im);
                 }
             }
         }
-        if self.project.settings.mode == Mode::Complex {
+        if settings.mode == Mode::Complex && matches!(fit.domain, aaa::Domain::Segment(_)) {
             let span = (xmax - xmin).max(ymax - ymin);
             let cx = (xmin + xmax) * 0.5;
             let cy = (ymin + ymax) * 0.5;
@@ -473,7 +500,7 @@ impl App {
             xmax = cx + span * 0.5;
             ymin = cy - span * 0.5;
             ymax = cy + span * 0.5;
-        } else {
+        } else if settings.mode == Mode::Real {
             ymin = ymin.min(-2.);
             ymax = ymax.max(2.);
         }
@@ -502,6 +529,7 @@ pub fn fit_entries(nodes: &[model::Node]) -> Vec<model::Entry> {
             entry.expressions = [n.z, n.value, n.weight].map(|z| model::number(C::new(z.re, 0.)));
             entry.imaginary =
                 Some([n.z, n.value, n.weight].map(|z| model::number(C::new(z.im, 0.))));
+            entry.real_y = [n.z.im, n.value.im, n.weight.im];
             entry
         })
         .collect()

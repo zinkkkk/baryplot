@@ -199,6 +199,112 @@ fn collapsed_path_cards_keep_only_header_fields_and_can_stay_open_together() {
 }
 
 #[test]
+fn typing_through_an_invalid_path_expression_keeps_the_same_field_focused() {
+    use iced::{
+        Event,
+        advanced::shell,
+        keyboard::{
+            self, Key,
+            key::{Code, Physical},
+        },
+    };
+
+    let size = Size::new(1100., 700.);
+    let mut renderer = software_renderer();
+    for (mode, kind, field) in [
+        (
+            Mode::Real,
+            model::InputKind::Interval,
+            InputKey::PathSetting(0, Field::Start),
+        ),
+        (
+            Mode::Complex,
+            model::InputKind::Point,
+            InputKey::Control(0, 0, 0),
+        ),
+    ] {
+        let mut app = completed_app(mode);
+        app.busy = true;
+        let _ = app.update(Message::PathKind(kind));
+        let _ = app.update(Message::AddPath(model::InputKind::Interval));
+        app.tab = Tab::Path;
+        let domain = app.domain_revision;
+        let mut ui = UserInterface::build(app.view(), size, Default::default(), &mut renderer);
+        for _ in 0..2 {
+            apply_operation(
+                &mut ui,
+                &mut renderer,
+                super::focus::navigation("input-editor", false),
+            );
+        }
+        let mut bus = shell::Bus::new();
+        let key = |character: &'static str, code, modifiers, text: Option<&'static str>| {
+            let key = Key::Character(character.into());
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: Physical::Code(code),
+                location: keyboard::Location::Standard,
+                modifiers,
+                text: text.map(Into::into),
+                repeat: false,
+            })
+        };
+        ui.update(
+            &iced::window::Headless,
+            &shell::Waker::noop(),
+            &[key("a", Code::KeyA, keyboard::Modifiers::CTRL, None)],
+            mouse::Cursor::Unavailable,
+            &mut renderer,
+            &mut bus,
+        );
+        for (character, code, expression, valid) in [
+            ("(", Code::Digit9, "(", false),
+            ("1", Code::Digit1, "(1", false),
+            (")", Code::Digit0, "(1)", true),
+        ] {
+            ui.update(
+                &iced::window::Headless,
+                &shell::Waker::noop(),
+                &[key(
+                    character,
+                    code,
+                    keyboard::Modifiers::default(),
+                    Some(character),
+                )],
+                mouse::Cursor::Unavailable,
+                &mut renderer,
+                &mut bus,
+            );
+            let cache = ui.into_cache();
+            for (message, _) in bus.drain() {
+                let _ = app.update(message);
+            }
+            let path = &app.project.settings.input;
+            let value = if kind == model::InputKind::Interval {
+                path.interval[0].clone()
+            } else {
+                path.drafts()[0][0].clone()
+            };
+            assert_eq!(value, expression, "{mode} must keep accepting keystrokes");
+            assert_eq!(app.issues.contains_key(&field), !valid);
+            let plan = app.plan.as_ref().unwrap();
+            assert_eq!(plan.paths.iter().any(|p| p.path == 0), valid);
+            assert!(plan.paths.iter().any(|p| p.path == 1));
+            assert_eq!(app.domain_revision, domain);
+            ui = UserInterface::build(app.view(), size, cache, &mut renderer);
+            let mut probe = FocusProbe::default();
+            ui.operate(&renderer, &mut probe);
+            assert_eq!(
+                probe.fields.iter().position(|f| f.2),
+                Some(1),
+                "{mode} after typing {expression}"
+            );
+        }
+    }
+}
+
+#[test]
 fn dragging_rows_shows_space_before_release_commits_once_and_keeps_focus_identity() {
     drag_row_scene(false, false);
 }

@@ -34,7 +34,7 @@ fn refined_continuum_fits_real_complex_and_constant_functions() {
         for i in 0..113 {
             let x = -1. + 2. * (i as f64 + 0.37) / 113.;
             let value = model.evaluate(C::new(x, 0.)).unwrap();
-            let expected = req.value(x).unwrap();
+            let expected = req.value(C::new(x, 0.)).unwrap();
             assert!(
                 (value - expected).norm() < 1e-8 * (1. + expected.norm()),
                 "{body} at {x}"

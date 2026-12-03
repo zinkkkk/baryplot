@@ -239,6 +239,10 @@ fn drag_jobs_use_full_resolution_and_sample_count_without_waiting_for_release() 
 #[test]
 fn colour_survives_mode_switches_and_changed_imaginary_coefficients_request_a_refresh() {
     let mut app = super::tests::app(Mode::Real);
+    // Keep coefficients identical on the first switch so this exercises reuse.
+    for entry in &mut app.project.entries {
+        entry.real_y = [0.; 3];
+    }
     app.busy = true;
     let _ = app.update(Message::Flag(Flag::Coloring, true));
     let image = Handle::from_rgba(1, 1, vec![20, 70, 140, 255]);

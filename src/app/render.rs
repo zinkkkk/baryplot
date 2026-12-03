@@ -114,7 +114,7 @@ impl App {
                     display.settings = self.project.settings.clone();
                 }
                 self.points = m.nodes.clone();
-                if self.fit.preview && self.fit.result.is_some() {
+                if self.showing_fit() {
                     self.refresh_invalid_inputs();
                 } else {
                     self.issues.clear();
@@ -151,7 +151,7 @@ impl App {
                 if !p.path_errors.is_empty() {
                     self.refresh_invalid_inputs();
                 }
-                if self.fit.preview && self.fit.result.is_some() {
+                if self.showing_fit() {
                     self.points = m.nodes.clone();
                 }
                 self.compiled = Some(m);

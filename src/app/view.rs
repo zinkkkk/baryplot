@@ -12,6 +12,8 @@ use iced::{
 pub(super) const ACCENT: Color = Color::from_rgb(0.38, 0.84, 0.76);
 pub(super) const WARNING: Color = Color::from_rgb(1.0, 0.52, 0.45);
 pub(super) const MUTED: Color = Color::from_rgb(0.52, 0.59, 0.70);
+const TOOLBAR_HEIGHT: f32 = 28.;
+
 impl App {
     pub fn view(&self) -> Element<'_, Message> {
         let s = &self.project.settings;
@@ -31,6 +33,7 @@ impl App {
             .align_y(iced::Center),
         )
         .padding([3, 7])
+        .center_y(TOOLBAR_HEIGHT)
         .style(display_group);
         let points = container(
             row![
@@ -43,6 +46,7 @@ impl App {
             .align_y(iced::Center),
         )
         .padding([3, 7])
+        .center_y(TOOLBAR_HEIGHT)
         .style(display_group);
         let mut curves = row![
             self.toggle(Flag::InputPath, "Input", s.input_path),
@@ -51,7 +55,7 @@ impl App {
         .spacing(7)
         .align_y(iced::Center);
         curves = curves.push(
-            button(text("⚙").size(13))
+            button(text("⚙").size(14))
                 .padding([2, 4])
                 .on_press(Message::Appearance(appearance::Action::Open(
                     appearance::Panel::Lines,
@@ -61,7 +65,7 @@ impl App {
         );
         curves = curves.push(self.toggle(Flag::Coloring, "Colour", s.coloring_enabled()));
         curves = curves.push(
-            button(text("⚙").size(13))
+            button(text("⚙").size(14))
                 .padding([2, 4])
                 .on_press(Message::Appearance(appearance::Action::Open(
                     appearance::Panel::Colour,
@@ -69,13 +73,16 @@ impl App {
                 .style(button::text)
                 .boxed(),
         );
-        let curves = container(curves).padding([3, 7]).style(display_group);
+        let curves = container(curves)
+            .padding([3, 7])
+            .center_y(TOOLBAR_HEIGHT)
+            .style(display_group);
         let mut spectrum_controls = row![
             self.toggle(Flag::Poles, "Poles", s.analysis.poles),
             self.toggle(Flag::Zeros, "Zeros", s.analysis.zeros),
             self.toggle(Flag::Residues, "Residues", s.analysis.residues),
             widget::tooltip(
-                button(text("⚙").size(13))
+                button(text("⚙").size(14))
                     .padding([2, 4])
                     .on_press(Message::Tab(Tab::Spectrum))
                     .style(if self.tab == Tab::Spectrum {
@@ -104,11 +111,13 @@ impl App {
         }
         let spectrum = container(spectrum_controls)
             .padding([3, 7])
+            .center_y(TOOLBAR_HEIGHT)
             .style(display_group);
         let tools = row![
             widget::tooltip(
                 button(text(if collapsed { "›" } else { "‹" }).size(18))
                     .width(24)
+                    .height(TOOLBAR_HEIGHT)
                     .padding([1, 3])
                     .style(button::secondary)
                     .on_press(Message::ToggleEditor),
@@ -127,6 +136,8 @@ impl App {
             )
             .on_select(Message::Mode)
             .width(104)
+            .padding([6, 10])
+            .line_height(iced::Pixels(16.))
             .text_size(12),
             guides,
             points,
@@ -139,7 +150,8 @@ impl App {
             row![
                 tools,
                 space().width(Fill),
-                button(text("Reset view").size(11))
+                button(text("Reset view").size(12))
+                    .height(TOOLBAR_HEIGHT)
                     .style(button::secondary)
                     .padding([6, 10])
                     .on_press(Message::ResetView)
@@ -293,7 +305,7 @@ impl App {
             Tab::Help => self.help_view(),
         };
         let mut editor = column![container(tabs).padding([10, 12])];
-        if self.tab == Tab::Nodes && !(self.fit.preview && self.fit.result.is_some()) {
+        if self.tab == Tab::Nodes && !self.showing_fit() {
             editor = editor.push(container(self.nodes_header()).padding([6, 16]).boxed());
         }
         if self.tab == Tab::Path {
@@ -394,7 +406,7 @@ impl App {
             draw_path: self.draw_path,
             spectrum: self.spectrum.result.as_deref(),
             spectrum_filter: self.spectrum.filter,
-            editable_points: !(self.fit.preview && self.fit.result.is_some()),
+            editable_points: !self.showing_fit(),
             input_priority: self.tab == Tab::Path || self.draw_path,
             active_path: self.active_path,
             emphasized_entry: self.foreground_entry(),

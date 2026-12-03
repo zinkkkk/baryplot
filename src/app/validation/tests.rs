@@ -85,3 +85,40 @@ fn projected_duplicate_nodes_are_visible_and_can_be_dragged_apart() {
     assert!(app.error.is_none());
     assert_eq!(app.points.len(), 3);
 }
+
+#[test]
+fn real_marker_heights_become_complex_coordinates_without_a_jump() {
+    let mut app = super::super::tests::app(Mode::Real);
+    app.busy = true;
+    let _ = app.update(Message::Plot(Interaction::Move(
+        Target::Parameter(0, 0),
+        C::new(-2., 0.75),
+    )));
+    let _ = app.update(Message::Plot(Interaction::Move(
+        Target::Parameter(0, 1),
+        C::new(1., -1.25),
+    )));
+    let _ = app.update(Message::Edit(1, 1, "p1[v]+1".into()));
+    let positions: Vec<_> = app
+        .points
+        .iter()
+        .map(|node| {
+            let y = app.project.entries[node.row].real_y;
+            let coordinates = [node.z, node.value, node.weight];
+            std::array::from_fn::<_, 3, _>(|j| C::new(coordinates[j].re, y[j]))
+        })
+        .collect();
+    let _ = app.update(Message::Mode(Mode::Complex));
+    assert!(app.error.is_none());
+    for (node, expected) in app.points.iter().zip(&positions) {
+        assert_eq!([node.z, node.value, node.weight], *expected);
+    }
+    let _ = app.update(Message::Mode(Mode::Real));
+    let _ = app.update(Message::Plot(Interaction::Move(
+        Target::Parameter(0, 1),
+        C::new(1., 0.625),
+    )));
+    assert_eq!(app.points[0].value, C::new(1., 0.));
+    let _ = app.update(Message::Mode(Mode::Complex));
+    assert_eq!(app.points[0].value, C::new(1., 0.625));
+}

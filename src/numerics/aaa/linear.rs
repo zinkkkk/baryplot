@@ -118,7 +118,7 @@ pub(super) fn weights(
     }
     let remaining: Vec<_> = samples
         .iter()
-        .filter(|s| nodes.iter().all(|n| n.z.re != s.x))
+        .filter(|s| nodes.iter().all(|n| n.z != s.z))
         .collect();
     let fscale = samples
         .iter()
@@ -132,7 +132,7 @@ pub(super) fn weights(
         .for_each(|(j, mut col)| {
             for (i, sample) in remaining.iter().enumerate() {
                 col[i] = (sample.value / fscale - nodes[j].value / fscale)
-                    / ((sample.x - nodes[j].z.re) / span);
+                    / ((sample.z - nodes[j].z) / span);
             }
         });
     if stop() {

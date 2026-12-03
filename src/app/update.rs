@@ -160,8 +160,7 @@ impl App {
                 }
                 let colour_enabled = self.project.settings.coloring_enabled();
                 self.latest.fetch_add(1, Ordering::Relaxed);
-                self.project.split_components();
-                self.reset_numerical();
+                self.switch_entry_coordinates(mode);
                 self.project.settings.mode = mode;
                 if mode == Mode::Real {
                     self.project.settings.real_coloring = colour_enabled;
@@ -319,6 +318,16 @@ impl App {
                 self.input_mut().input_kind = Some(kind);
                 self.draw_path = false;
             }
+            Message::PathOutputProjection(index, projection) => {
+                let settings = &mut self.project.settings;
+                if settings.path_projection(index) != projection
+                    && let Some(path) = settings.path_mut(index)
+                {
+                    path.output_projection = Some(projection);
+                    self.visual_revision += 1;
+                }
+                changed = false;
+            }
             Message::Curve(v) => self.input_mut().curve = v,
             Message::ControlWeight(i, v) => {
                 if let Some(w) = self.input_mut().curve_weights.get_mut(i) {
@@ -347,6 +356,7 @@ impl App {
                 *p = model::InputPath {
                     name,
                     input_kind: Some(kind),
+                    output_projection: p.output_projection,
                     ..Default::default()
                 };
                 if kind == model::InputKind::Point {
@@ -384,7 +394,12 @@ impl App {
                         if s.mode == Mode::Real {
                             let x = if e.locks[j][0] { z.re.round() } else { z.re };
                             e.expressions[j] = model::number(C::new(x, 0.));
-                            e.real_y[j] = z.im;
+                            if e.real_y[j] != z.im {
+                                e.real_y[j] = z.im;
+                                if let Some(imaginary) = &mut e.imaginary {
+                                    imaginary[j] = model::number(C::new(z.im, 0.));
+                                }
+                            }
                         } else {
                             let z = C::new(
                                 if e.locks[j][0] { z.re.round() } else { z.re },
